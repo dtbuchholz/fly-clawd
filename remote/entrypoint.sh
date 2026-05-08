@@ -168,6 +168,8 @@ _ensure_agent_env_source() {
     printf '%s\n' "$line" > "$tmp"
     grep -vF '/data/.env.secrets' "$file" >> "$tmp" || true
     mv "$tmp" "$file"
+    chown agent:agent "$file"
+    chmod 644 "$file"
 }
 
 # Source secrets before Debian's default non-interactive .bashrc guard so
