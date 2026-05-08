@@ -75,6 +75,8 @@ ln -sfn /data/.claude/.claude.json /home/agent/.claude.json
 
 # --- 3. Write secrets to file (sourced by agent user) ---
 cat > /data/.env.secrets <<EOF
+export OPENCLAW_HOME="${OPENCLAW_HOME:-/data}"
+export OPENCLAW_STATE_DIR="${OPENCLAW_STATE_DIR:-/data/.openclaw}"
 export OPENROUTER_API_KEY="${OPENROUTER_API_KEY:-}"
 export ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-}"
 export OPENAI_API_KEY="${OPENAI_API_KEY:-}"
@@ -138,6 +140,7 @@ jq --argjson max_concurrent "$MAX_CONCURRENT" '
     .plugins.entries.slack.enabled = true |
     .plugins.entries.bonjour.enabled = false |
     .agents.defaults.sandbox.mode = "off" |
+    .agents.defaults.workspace = "/data/.openclaw/workspace" |
     .agents.defaults.maxConcurrent = $max_concurrent |
     .browser.enabled = true |
     .browser.headless = true |
@@ -222,6 +225,7 @@ _patch_agent_settings() {
         .agents.defaults.models = ($seed.agents.defaults.models // .agents.defaults.models) |
         .agents.defaults.model.primary = $model |
         .agents.defaults.model.fallbacks = $fallbacks |
+        .agents.defaults.workspace = ($seed.agents.defaults.workspace // .agents.defaults.workspace) |
         .agents.defaults.maxConcurrent = $max_concurrent |
         .agents.defaults.thinkingDefault = ($seed.agents.defaults.thinkingDefault // .agents.defaults.thinkingDefault) |
         (if ($seed.agents.defaults.subagents.maxConcurrent != null)

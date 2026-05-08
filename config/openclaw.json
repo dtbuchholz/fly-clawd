@@ -132,7 +132,8 @@
       },
       "sandbox": {
         "mode": "off"
-      }
+      },
+      "workspace": "/data/.openclaw/workspace"
     }
   },
   "tools": {
