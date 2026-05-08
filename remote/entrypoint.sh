@@ -83,7 +83,7 @@ export OPENAI_API_KEY="${OPENAI_API_KEY:-}"
 export TELEGRAM_BOT_TOKEN="${TELEGRAM_BOT_TOKEN:-}"
 export OPENCLAW_GATEWAY_TOKEN="${OPENCLAW_GATEWAY_TOKEN:-}"
 export GH_TOKEN="${GH_TOKEN_EFFECTIVE:-}"
-export GITHUB_TOKEN="${GITHUB_TOKEN:-}"
+export GITHUB_TOKEN="${GH_TOKEN_EFFECTIVE:-}"
 export NODE_AUTH_TOKEN="${NODE_AUTH_TOKEN:-}"
 export GITHUB_USERNAME="${GITHUB_USERNAME:-}"
 export GITHUB_EMAIL="${GITHUB_EMAIL:-}"
@@ -116,10 +116,22 @@ while IFS='=' read -r key _; do
 done < <(env)
 [ -n "$_extra_secrets" ] && printf '%s' "$_extra_secrets" >> /data/.env.secrets
 
-# Add sourcing to .bashrc if not already there
-if ! grep -q '.env.secrets' /home/agent/.bashrc 2>/dev/null; then
-    echo '[ -f /data/.env.secrets ] && source /data/.env.secrets' >> /home/agent/.bashrc
-fi
+_ensure_agent_env_source() {
+    local file="$1"
+    local line='[ -f /data/.env.secrets ] && . /data/.env.secrets'
+    local tmp
+
+    touch "$file"
+    tmp="$(mktemp)"
+    printf '%s\n' "$line" > "$tmp"
+    grep -vF '/data/.env.secrets' "$file" >> "$tmp" || true
+    mv "$tmp" "$file"
+}
+
+# Source secrets before Debian's default non-interactive .bashrc guard so
+# OpenClaw exec shells, ACP subagents, and login probes see the same defaults.
+_ensure_agent_env_source /home/agent/.bashrc
+_ensure_agent_env_source /home/agent/.profile
 
 # --- 4. Seed config on first boot, then patch infra keys ---
 if [ ! -f /data/.openclaw/openclaw.json ]; then
@@ -579,7 +591,7 @@ fi
 chmod 700 /data/.openclaw /data/.claude /data/.codex /data/.ssh /data/.gnupg /data/git
 chmod 600 /data/.openclaw/openclaw.json
 [ -s /data/.ssh/id_ed25519 ] && chmod 600 /data/.ssh/id_ed25519
-chown -R agent:agent /data/.openclaw /data/.claude /data/.codex /data/.cache /data/.ssh /data/git /data/.gnupg /data/logs /data/.env.secrets /home/agent/.bashrc
+chown -R agent:agent /data/.openclaw /data/.claude /data/.codex /data/.cache /data/.ssh /data/git /data/.gnupg /data/logs /data/.env.secrets /home/agent/.bashrc /home/agent/.profile
 # acpx plugin dirs must be owned by agent — OpenClaw blocks world-writable extensions
 chown -R agent:agent /usr/lib/node_modules/openclaw/extensions/acpx/ 2>/dev/null || true
 chown -R agent:agent /usr/lib/node_modules/openclaw/dist/extensions/acpx/ 2>/dev/null || true
