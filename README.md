@@ -7,9 +7,7 @@ Personal AI assistant powered by [OpenClaw](https://openclaw.ai). Runs locally i
 ## Prerequisites
 
 - ChatGPT/Codex subscription login for the recommended `openai-codex` path, or a
-  direct fallback provider key such as an
-  [Anthropic API key](https://console.anthropic.com/) or
-  [OpenRouter API key](https://openrouter.ai/)
+  direct fallback provider key such as an [Anthropic API key](https://console.anthropic.com/)
 - Optional [OpenAI API key](https://platform.openai.com/) for voice features only
 - [Telegram bot token](https://t.me/BotFather) (create via `/newbot`) — must be a **dedicated**
   token not used by any other running bot
@@ -24,7 +22,7 @@ Sandbox support)
 ```bash
 # 1. Configure secrets
 cp .env.example .env
-# Edit .env — set ANTHROPIC_API_KEY or OPENROUTER_API_KEY, plus TELEGRAM_BOT_TOKEN
+# Edit .env — set TELEGRAM_BOT_TOKEN, then run the Codex OAuth setup below
 # Optional: set OPENAI_API_KEY only if you want TTS/STT voice features
 # Set TELEGRAM_ALLOWED_IDS to your Telegram user ID (find it via @userinfobot)
 
@@ -47,7 +45,7 @@ fly secrets set \
     OPENCLAW_GATEWAY_TOKEN="$(openssl rand -hex 16)" \
     TELEGRAM_ALLOWED_IDS='12345678' \
     -a my-clawd
-# Optional: add ANTHROPIC_API_KEY / OPENROUTER_API_KEY for model fallbacks
+# Optional: add ANTHROPIC_API_KEY for model fallback
 # Optional: add OPENAI_API_KEY for voice features only
 
 # 3. Deploy
@@ -165,7 +163,9 @@ agent-state/
 Set in `config/openclaw.json` at `agents.defaults.model.primary`. The repo now defaults to
 `openai-codex/gpt-5.4`, with `openai-codex/gpt-5.3-codex` as the same-provider fallback.
 It uses ChatGPT/Codex OAuth through OpenClaw's native `openai-codex` provider. Anthropic API models use `anthropic/`, Claude CLI models use `claude-cli/`, and
-OpenRouter models use `openrouter/`. This repo does not use `OPENAI_API_KEY` for model routing.
+OpenRouter models use `openrouter/`. OpenRouter is opt-in for model routing via
+`OPENCLAW_ENABLE_OPENROUTER=1`; merely setting `OPENROUTER_API_KEY` does not add it as a
+default or fallback. This repo does not use `OPENAI_API_KEY` for model routing.
 Run `make reset`
 (local) or `make deploy` (remote) to apply.
 

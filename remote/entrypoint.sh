@@ -7,6 +7,14 @@ STATE_DIR="${OPENCLAW_STATE_DIR:-/data/.openclaw}"
 MAX_CONCURRENT=4
 # Backward-compatible GitHub token naming: prefer GITHUB_TOKEN, fall back to GH_TOKEN.
 GH_TOKEN_EFFECTIVE="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+OPENCLAW_ENABLE_OPENROUTER="${OPENCLAW_ENABLE_OPENROUTER:-0}"
+
+_openrouter_enabled() {
+    case "${OPENCLAW_ENABLE_OPENROUTER,,}" in
+        1|true|yes|on) return 0 ;;
+        *) return 1 ;;
+    esac
+}
 
 # --- 1. Create persistent dirs ---
 mkdir -p /data/.openclaw/workspace /data/.openclaw/extensions /data/.claude /data/.codex /data/.cache /data/logs
@@ -30,6 +38,39 @@ QMDEOF
         echo "✓ QMD binary working ($(qmd --version 2>/dev/null))"
     fi
 fi
+
+_patch_openclaw_exec_env_policy() {
+    local patched=0
+    local file
+
+    for file in /usr/lib/node_modules/openclaw/dist/host-env-security-*.js; do
+        [ -f "$file" ] || continue
+        node - "$file" <<'NODE'
+const fs = require("node:fs");
+const file = process.argv[2];
+const allowKeys = ["GH_TOKEN", "GITHUB_TOKEN", "NODE_AUTH_TOKEN"];
+let source = fs.readFileSync(file, "utf8");
+const marker = "allowedInheritedOverrideOnlyKeys: [";
+const start = source.indexOf(marker);
+if (start < 0) process.exit(0);
+const end = source.indexOf("]", start);
+if (end < 0) process.exit(0);
+const segment = source.slice(start, end);
+const missing = allowKeys.filter((key) => !segment.includes(`"${key}"`));
+if (missing.length === 0) process.exit(0);
+const insert = missing.map((key) => `\n\t\t"${key}",`).join("");
+source = source.slice(0, start + marker.length) + insert + source.slice(start + marker.length);
+fs.writeFileSync(file, source);
+NODE
+        patched=1
+    done
+
+    if [ "$patched" -eq 1 ]; then
+        echo "✓ OpenClaw exec env policy allows inherited GitHub/npm tokens"
+    fi
+}
+
+_patch_openclaw_exec_env_policy
 
 # --- 1.5. Persist node-llama-cpp builds across deploys ---
 # Without this, QMD recompiles llama.cpp on every deploy (~minutes on shared CPUs).
@@ -77,6 +118,7 @@ ln -sfn /data/.claude/.claude.json /home/agent/.claude.json
 cat > /data/.env.secrets <<EOF
 export OPENCLAW_HOME="${OPENCLAW_HOME:-/data}"
 export OPENCLAW_STATE_DIR="${OPENCLAW_STATE_DIR:-/data/.openclaw}"
+export OPENCLAW_ENABLE_OPENROUTER="${OPENCLAW_ENABLE_OPENROUTER:-0}"
 export OPENROUTER_API_KEY="${OPENROUTER_API_KEY:-}"
 export ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-}"
 export OPENAI_API_KEY="${OPENAI_API_KEY:-}"
@@ -110,7 +152,7 @@ while IFS='=' read -r key _; do
         PATH|HOME|HOSTNAME|SHELL|USER|PWD|OLDPWD|SHLVL|TERM|LANG|LC_*|_) continue ;;
         DEBIAN_FRONTEND|PUPPETEER_*|CHROMIUM_*|NODE_OPTIONS|NODE_LLAMA_CPP_GPU|QMD_LLAMA_GPU) continue ;;
         FLY_*|PRIMARY_REGION|LOG_LEVEL) continue ;;
-        TAILSCALE_AUTHKEY|TELEGRAM_ALLOWED_IDS|TELEGRAM_GROUP_IDS|CRON_MODEL|CRON_LIGHT_MODEL|CRON_SYNC_MODE|FORCE_AGENT_CONFIG|CODEX_AUTH_ENFORCEMENT) continue ;;
+        TAILSCALE_AUTHKEY|TELEGRAM_ALLOWED_IDS|TELEGRAM_GROUP_IDS|CRON_MODEL|CRON_LIGHT_MODEL|CRON_SYNC_MODE|FORCE_AGENT_CONFIG|CODEX_AUTH_ENFORCEMENT|OPENCLAW_ENABLE_OPENROUTER) continue ;;
     esac
     _extra_secrets+="$(printf 'export %s="%s"\n' "$key" "${!key}")"$'\n'
 done < <(env)
@@ -189,7 +231,9 @@ if [ -f "$CLAUDE_CLI_AUTH_FILE" ] || [ -f "$LEGACY_CLAUDE_AUTH_FILE" ]; then
     DEFAULT_FALLBACK_MODELS+=("claude-cli/claude-sonnet-4-6")
 fi
 [ -n "${ANTHROPIC_API_KEY:-}" ] && DEFAULT_FALLBACK_MODELS+=("anthropic/claude-opus-4-6")
-[ -n "${OPENROUTER_API_KEY:-}" ] && DEFAULT_FALLBACK_MODELS+=("openrouter/openai/gpt-5.2-codex")
+if _openrouter_enabled && [ -n "${OPENROUTER_API_KEY:-}" ]; then
+    DEFAULT_FALLBACK_MODELS+=("openrouter/openai/gpt-5.2-codex")
+fi
 DEFAULT_FALLBACK_MODELS_JSON="$(printf '%s\n' "${DEFAULT_FALLBACK_MODELS[@]:-}" | jq -R . | jq -s 'map(select(length > 0))')"
 
 if [ ! -f /data/.codex/auth.json ]; then
@@ -201,12 +245,12 @@ if [ ! -f /data/.codex/auth.json ]; then
         DEFAULT_PRIMARY_MODEL="anthropic/claude-opus-4-6"
         DEFAULT_CRON_MODEL="anthropic/claude-opus-4-6"
         echo "No Codex OAuth credentials found; defaulting primary to Anthropic API."
-    elif [ -n "${OPENROUTER_API_KEY:-}" ]; then
+    elif _openrouter_enabled && [ -n "${OPENROUTER_API_KEY:-}" ]; then
         DEFAULT_PRIMARY_MODEL="openrouter/openai/gpt-5.2-codex"
         DEFAULT_CRON_MODEL="openrouter/openai/gpt-5.2-codex"
         echo "No Codex/Anthropic credentials found; defaulting primary to OpenRouter."
     else
-        echo "Warning: no Codex OAuth, Anthropic, or OpenRouter model credentials found."
+        echo "Warning: no Codex OAuth or Anthropic model credentials found."
     fi
 fi
 
@@ -679,10 +723,29 @@ if [ -n "${ANTHROPIC_API_KEY:-}" ]; then
         2>&1 || echo "Warning: Anthropic API key onboarding failed."
 fi
 
-if [ -n "${OPENROUTER_API_KEY:-}" ]; then
+if _openrouter_enabled && [ -n "${OPENROUTER_API_KEY:-}" ]; then
     # shellcheck disable=SC2016
     timeout 120 su - agent -c 'source /data/.env.secrets && openclaw onboard --non-interactive --accept-risk --skip-ui --skip-daemon --skip-health --skip-channels --skip-search --skip-skills --openrouter-api-key "$OPENROUTER_API_KEY"' \
         2>&1 || echo "Warning: OpenRouter onboarding failed."
+elif [ -n "${OPENROUTER_API_KEY:-}" ]; then
+    echo "OpenRouter secret present but OPENCLAW_ENABLE_OPENROUTER is not enabled; skipping OpenRouter model registration."
+fi
+
+if ! _openrouter_enabled; then
+    AUTH_PROFILES_FILE="/data/.openclaw/agents/main/agent/auth-profiles.json"
+    AUTH_STATE_FILE="/data/.openclaw/agents/main/agent/auth-state.json"
+    if [ -f "$AUTH_PROFILES_FILE" ]; then
+        jq 'del(.profiles["openrouter:default"])' "$AUTH_PROFILES_FILE" > "${AUTH_PROFILES_FILE}.tmp" \
+            && mv "${AUTH_PROFILES_FILE}.tmp" "$AUTH_PROFILES_FILE"
+        chown agent:agent "$AUTH_PROFILES_FILE"
+        chmod 600 "$AUTH_PROFILES_FILE"
+    fi
+    if [ -f "$AUTH_STATE_FILE" ]; then
+        jq 'del(.lastGood.openrouter) | del(.usageStats["openrouter:default"])' "$AUTH_STATE_FILE" > "${AUTH_STATE_FILE}.tmp" \
+            && mv "${AUTH_STATE_FILE}.tmp" "$AUTH_STATE_FILE"
+        chown agent:agent "$AUTH_STATE_FILE"
+        chmod 600 "$AUTH_STATE_FILE"
+    fi
 fi
 
 # Onboarding can mutate model defaults.
@@ -790,4 +853,5 @@ echo "Scheduling QMD warm-up..."
 rm -f -- "$STATE_DIR"/gateway.*.lock
 
 echo "=== Clawd Ready ==="
-exec su - agent -c 'source /data/.env.secrets && openclaw gateway run --port 18789 2>&1 | tee /data/logs/gateway.log'
+# shellcheck disable=SC2016 # Intentional single quotes; evaluated by agent shell after sourcing secrets.
+exec su - agent -c 'source /data/.env.secrets && case "${OPENCLAW_ENABLE_OPENROUTER:-0}" in 1|true|TRUE|yes|YES|on|ON) ;; *) unset OPENROUTER_API_KEY ;; esac && openclaw gateway run --port 18789 2>&1 | tee /data/logs/gateway.log'

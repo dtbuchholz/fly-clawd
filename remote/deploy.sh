@@ -75,8 +75,8 @@ if [ -n "$SECRETS_JSON" ]; then
     if ! has_secret "GITHUB_TOKEN" && ! has_secret "GH_TOKEN"; then
         echo "Note: GITHUB_TOKEN/GH_TOKEN not set (gh CLI won't work)"
     fi
-    if ! has_secret "ANTHROPIC_API_KEY" && ! has_secret "OPENROUTER_API_KEY"; then
-        echo "Note: no Anthropic/OpenRouter model fallback secrets found."
+    if ! has_secret "ANTHROPIC_API_KEY"; then
+        echo "Note: no Anthropic model fallback secret found."
         echo "      This is fine if Codex OAuth is already set up on /data."
         echo "      On a fresh VM, run 'make fly-auth' after deploy to initialize openai-codex."
     fi
